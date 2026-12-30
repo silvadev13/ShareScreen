@@ -14,6 +14,7 @@ VAPK_COMMIT=5be899a2ba82ce0d3193fe594650b287a2f95454
 FFMPEG=n6.1.2
 NDK=r27c
 TERMUX_NDK=r29
+TERMUX_NDK_SHA256=9c42546e3ad2c65ba7e3cac8d9a952944534242e176bbf037703e83a2ac8c18d
 BUILD_TOOLS=35
 PLATFORM=34
 mkdir -p "$CACHE" dist
@@ -69,11 +70,12 @@ get_sdk() {
 get_ndk() {
     [ -n "${ANDROID_NDK_HOME:-}" ] && return
     if on_termux; then
-        # o NDK do Google não roda em celulares; este é o mesmo, compilado para eles
+        # o NDK do Google não roda em celulares; este é o mesmo, compilado para eles por terceiros
         [ "$(uname -m)" = aarch64 ] || { echo "No Termux é preciso um aparelho de 64 bits" >&2; exit 1; }
         export ANDROID_NDK_HOME=$CACHE/android-ndk-$TERMUX_NDK
         [ -d "$ANDROID_NDK_HOME" ] && return
         fetch "https://github.com/HomuHomu833/android-ndk-custom/releases/download/$TERMUX_NDK/android-ndk-$TERMUX_NDK-aarch64-linux-android.tar.xz" "$CACHE/ndk.tar.xz"
+        echo "$TERMUX_NDK_SHA256  $CACHE/ndk.tar.xz" | sha256sum -c - || { rm "$CACHE/ndk.tar.xz"; exit 1; }
         rm -rf "$CACHE/ndk.new" && mkdir "$CACHE/ndk.new"
         tar xJf "$CACHE/ndk.tar.xz" -C "$CACHE/ndk.new"
         mv "$CACHE"/ndk.new/* "$ANDROID_NDK_HOME"
