@@ -121,9 +121,9 @@ static void hero(VulkUI *ui, VulkUIColumn *c, const struct sharing *now)
     float k = fminf(1, fmaxf(0, on));
 
     vulkui_draw_shape(ui, shape, VULKUI_COOKIE_9, VULKUI_SUNNY, on, on * 0.7f,
-                      vulkui_mix(t->primary_container, t->primary, k));
+                      vulkui_mix(t->primary_fixed_dim, t->primary, k));
     vulkui_icon(ui, now->connected ? VULKUI_ICON_CHECK : VULKUI_ICON_MOBILE, icon,
-                vulkui_mix(t->on_primary_container, t->on_primary, k));
+                vulkui_mix(t->on_primary_fixed, t->on_primary, k));
 }
 
 static void share_idle(State *s, VulkUI *ui, VulkUIColumn *c)
@@ -191,9 +191,10 @@ static void share_live(VulkUI *ui, VulkUIColumn *c, const struct sharing *now)
     c->gap = vulkui_dp(ui, 12);
 }
 
-static void share_page(State *s, VulkUI *ui, VulkUIColumn *c, const struct sharing *now)
+static void share_page(State *s, VulkUI *ui, VulkUIColumn *c, const struct sharing *now, bool tall)
 {
-    hero(ui, c, now);
+    if (tall) /* deitado, o código é que precisa do espaço */
+        hero(ui, c, now);
     if (now->on)
         share_live(ui, c, now);
     else
@@ -276,6 +277,7 @@ static void devices(State *s, VulkUI *ui, VulkUIColumn *c)
                 ask_code(s, ui, f);
         }
     }
+    c->y += n > 0 ? gap - c->gap : 0;
     c->gap = gap;
     if (no_adb) {
         c->y += vulkui_dp(ui, 4);
@@ -494,7 +496,7 @@ static void draw(State *s, VulkUI *ui)
     list.y += m3_app_bar_space(ui, &bar);
 #ifdef __ANDROID__
     if (s->page == PAGE_SHARE)
-        share_page(s, ui, &list, &now);
+        share_page(s, ui, &list, &now, f->height >= vulkui_dp(ui, 480));
     else
 #endif
         receive_page(s, ui, &list);
@@ -527,7 +529,7 @@ static void draw(State *s, VulkUI *ui)
 
     atomic_store(&s->discover.paused, s->page != PAGE_RECEIVE || vulkui_is_leaving(s->app));
     /* o que muda sozinho: aparelhos, estado da transmissão e do reprodutor */
-    vulkui_animate_after(ui, 0.25f);
+    vulkui_animate_after(ui, 0.5f);
 }
 
 int vulkui_main(VulkUIApp *app)
