@@ -1,0 +1,36 @@
+# vapk run .   (ou ./build.sh apk, que também baixa o que falta)
+name: sharescreen
+build-path: .build
+
+android:
+  sdk-api-version: 34
+  sdk-min-api-version: 26
+
+  manifest-path: AndroidManifest.xml
+  res-path: res
+  java-path: java
+
+  keystore-path: sharescreen.keystore
+  keystore-alias: sharescreen
+  keystore-store-pass: sharescreen
+  keystore-key-pass: sharescreen
+
+native:
+  path: .
+  abis:
+    arm64-v8a:
+      build-command: ./build.sh native arm64-v8a
+      object-path: .build/arm64-v8a/libsharescreen.so
+      target-path: lib/arm64-v8a/libsharescreen.so
+    armeabi-v7a:
+      build-command: ./build.sh native armeabi-v7a
+      object-path: .build/armeabi-v7a/libsharescreen.so
+      target-path: lib/armeabi-v7a/libsharescreen.so
+    x86_64:
+      build-command: ./build.sh native x86_64
+      object-path: .build/x86_64/libsharescreen.so
+      target-path: lib/x86_64/libsharescreen.so
+    x86:
+      build-command: ./build.sh native x86
+      object-path: .build/x86/libsharescreen.so
+      target-path: lib/x86/libsharescreen.so
