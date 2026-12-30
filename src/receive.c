@@ -1,12 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "receive.h"
 
+#include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "adb.h"
 
 #define PING_US 250000
-
 
 /* A ida e volta mais curta é a que menos esperou em filas: só ela acerta o relógio. */
 static void on_pong(struct receive *r, const struct message *m, int64_t *best)
@@ -48,11 +49,19 @@ static enum result receive_loop(struct receive *r, struct link *l)
         atomic_fetch_add(&r->bytes, m.size);
         if (m.type == M_PONG)
             on_pong(r, &m, &best);
+        else if (m.type == M_ENCODE)
+            atomic_store(&r->encode, m.time);
         else if (m.type == M_CONFIG && m.size > 4) {
             if (!r->config(r, m.data[0] | m.data[1] << 8, m.data[2] | m.data[3] << 8, m.data + 4, m.size - 4))
                 return R_DECODER;
-        } else if (m.type == M_FRAME && !r->frame(r, m.data, m.size, m.time))
-            return R_DECODER;
+        } else if (m.type == M_FRAME) {
+            if (atomic_load(&r->timed)) {
+                atomic_fetch_add(&r->arrive, now_us() + atomic_load(&r->offset) - m.time);
+                atomic_fetch_add(&r->arrived, 1);
+            }
+            if (!r->frame(r, m.data, m.size, m.time))
+                return R_DECODER;
+        }
     }
     return R_END;
 }
@@ -75,11 +84,12 @@ enum result receive_run(struct receive *r, const char *target, const char *code)
         fd = dial(target, PORT, 4000);
     if (fd < 0)
         return R_DIAL;
-    result = link_open(&l, fd, code, false);
+    result = link_open(&l, fd, code, false, r->screen);
     if (result != R_END)
         return result;
     atomic_store(&r->fd, l.fd);
     set_timeouts(l.fd, 3000);
+    hurry();
     result = receive_loop(r, &l);
     atomic_store(&r->fd, -1);
     link_close(&l);
@@ -99,4 +109,30 @@ void receive_stop(struct receive *r)
 double receive_latency(struct receive *r, int64_t time)
 {
     return (now_us() + atomic_load(&r->offset) - time) / 1000.0;
+}
+
+void receive_stats(struct receive *r, char *text, size_t size, int frames, int64_t elapsed, double latency)
+{
+    int arrived = atomic_exchange(&r->arrived, 0);
+    double sum = (double)atomic_exchange(&r->arrive, 0) / 1000, encode = (double)atomic_load(&r->encode) / 1000;
+    int n = snprintf(text, size, "%.0f ms · %.0f fps · %.1f Mb/s", latency, frames * 1e6 / (double)elapsed,
+                     (double)atomic_exchange(&r->bytes, 0) * 8 / (double)elapsed);
+
+    sum = arrived ? fmax(sum / arrived, encode) : 0; /* o relógio de lá é estimado: a rede não é negativa */
+    if (arrived > 0 && encode > 0 && n > 0 && (size_t)n < size)
+        snprintf(text + n, size - (size_t)n, " · codificar %.0f + rede %.0f + mostrar %.0f", encode,
+                 sum - encode, fmax(latency - sum, 0));
+}
+
+const char *result_text(int r)
+{
+    static const char *const texts[R_COUNT] = {
+        [R_DIAL] = "Não achei esse aparelho. Confira o endereço e se os dois estão na mesma rede.",
+        [R_CODE] = "Código incorreto. Confira o que aparece no outro aparelho.",
+        [R_LOST] = "A transmissão terminou",
+        [R_DECODER] = "Este aparelho não conseguiu mostrar o vídeo",
+        [R_NOT_SHARING] = "Abra o ShareScreen no celular, toque em Transmitir a tela e tente de novo."
+    };
+
+    return r >= 0 && r < R_COUNT ? texts[r] : NULL;
 }

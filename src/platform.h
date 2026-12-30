@@ -18,7 +18,7 @@ struct sharing {
     unsigned code;
     int fps, kbps;
 };
-void platform_share(VulkUIApp *, int fps); /* 0: sem limite */
+void platform_share(VulkUIApp *, int fps, int lines); /* 0: sem limite */
 void platform_stop_sharing(VulkUIApp *);
 struct sharing platform_sharing(void);
 #endif

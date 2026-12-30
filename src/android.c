@@ -9,9 +9,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "discover.h"
 #include "platform.h"
 #include "receive.h"
 #include "serve.h"
+#include "video.h"
 
 #define LOG(...) __android_log_print(ANDROID_LOG_WARN, "sharescreen", __VA_ARGS__)
 #define FLAG_CONFIG 2
@@ -52,12 +54,15 @@ static struct share {
     pthread_t thread;
     bool started;
     jobject service;
-    int max_fps;
+    int max_fps, lines;
     atomic_bool on, rotated;
     atomic_int fps, kbps;
 } share;
 
-static AMediaCodec *configure_encoder(int w, int h, int hz, int bitrate, bool tuned)
+/* Há codificadores que recusam alguns dos ajustes: cada nível abre mão de mais um pouco. */
+enum { PLAIN, TUNED, FASTEST, LEVELS };
+
+static AMediaCodec *configure_encoder(int w, int h, int hz, int bitrate, int level)
 {
     AMediaCodec *codec = AMediaCodec_createEncoderByType("video/avc");
     AMediaFormat *f;
@@ -71,7 +76,8 @@ static AMediaCodec *configure_encoder(int w, int h, int hz, int bitrate, bool tu
     AMediaFormat_setInt32(f, "height", h);
     AMediaFormat_setInt32(f, "bitrate", bitrate);
     AMediaFormat_setInt32(f, "frame-rate", hz);
-    AMediaFormat_setInt32(f, "i-frame-interval", 10);
+    /* o TCP não perde nada: um quadro inteiro de tempos em tempos só faria uma onda de atraso */
+    AMediaFormat_setInt32(f, "i-frame-interval", level >= TUNED ? 600 : 10);
     AMediaFormat_setInt32(f, "color-format", 0x7F000789); /* COLOR_FormatSurface */
     AMediaFormat_setInt32(f, "color-standard", 1); /* BT.709 */
     AMediaFormat_setInt32(f, "color-range", 2); /* limitada */
@@ -80,9 +86,12 @@ static AMediaCodec *configure_encoder(int w, int h, int hz, int bitrate, bool tu
     AMediaFormat_setInt64(f, "repeat-previous-frame-after", 100000);
     if (share.max_fps)
         AMediaFormat_setFloat(f, "max-fps-to-encoder", (float)share.max_fps);
-    if (tuned) { /* há codificadores que recusam alguma destas */
+    if (level >= TUNED) {
         AMediaFormat_setInt32(f, "priority", 0);
-        AMediaFormat_setInt32(f, "operating-rate", hz);
+        /* com folga: na taxa justa, o chip desacelera até levar um quadro inteiro por quadro */
+        AMediaFormat_setInt32(f, "operating-rate", level == FASTEST && hz < 240 ? 240 : hz);
+        AMediaFormat_setInt32(f, "vendor.qti-ext-enc-low-latency.enable", 1);
+        AMediaFormat_setInt32(f, "vendor.rtc-ext-enc-low-latency.enable", 1); /* Exynos */
         AMediaFormat_setInt32(f, "latency", 1);
         AMediaFormat_setInt32(f, "max-bframes", 0);
         AMediaFormat_setInt32(f, "bitrate-mode", 2); /* CBR */
@@ -109,8 +118,8 @@ static AMediaCodec *open_encoder(int *w, int *h, int hz, int *bitrate, ANativeWi
         if (i > 0 && longest <= limits[i])
             continue;
         *bitrate = wanted < BITRATE_MIN ? BITRATE_MIN : wanted > BITRATE_MAX ? BITRATE_MAX : (int)wanted;
-        for (int tuned = 1; tuned >= 0; --tuned) {
-            AMediaCodec *codec = configure_encoder(cw, ch, hz, *bitrate, tuned);
+        for (int level = LEVELS - 1; level >= 0; --level) {
+            AMediaCodec *codec = configure_encoder(cw, ch, hz, *bitrate, level);
 
             if (!codec)
                 continue;
@@ -173,7 +182,7 @@ static void adapt(AMediaCodec *codec, int64_t blocked, int64_t elapsed, int best
 /* até a tela girar ou alguém parar; false: o codificador morreu */
 static bool pump(AMediaCodec *codec, struct answering *a, struct serve *s, int w, int h, int bitrate)
 {
-    int64_t start = now_us(), blocked = 0;
+    int64_t start = now_us(), blocked = 0, encode = 0;
     int frames = 0, best = bitrate;
     size_t bytes = 0;
 
@@ -187,13 +196,18 @@ static bool pump(AMediaCodec *codec, struct answering *a, struct serve *s, int w
             uint8_t *data = AMediaCodec_getOutputBuffer(codec, (size_t)i, &size);
 
             if (data && info.size > 0) {
-                uint8_t dims[4] = { (uint8_t)w, (uint8_t)(w >> 8), (uint8_t)h, (uint8_t)(h >> 8) };
+                uint8_t head[4 + SPS_MAX] = { (uint8_t)w, (uint8_t)(w >> 8), (uint8_t)h, (uint8_t)(h >> 8) };
                 bool config = info.flags & FLAG_CONFIG;
+                size_t old, sps;
 
                 /* se falhar, answer_pings() também cai e marca dead */
-                link_send(a->link, config ? M_CONFIG : M_FRAME, info.presentationTimeUs, dims, config ? 4 : 0,
-                          data + info.offset, (size_t)info.size);
-                frames += !config;
+                sps = video_no_reorder(data + info.offset, (size_t)info.size, head + 4, &old);
+                link_send(a->link, config ? M_CONFIG : M_FRAME, info.presentationTimeUs, head + (config ? 0 : 4),
+                          sps + (config ? 4 : 0), data + info.offset + old, (size_t)info.size - old);
+                if (!config) {
+                    ++frames;
+                    encode += now - info.presentationTimeUs;
+                }
                 bytes += (size_t)info.size;
                 blocked += now_us() - now;
             }
@@ -206,9 +220,11 @@ static bool pump(AMediaCodec *codec, struct answering *a, struct serve *s, int w
         if (now - start >= 1000000) {
             atomic_store(&share.fps, (int)(frames * INT64_C(1000000) / (now - start)));
             atomic_store(&share.kbps, (int)(bytes * 8000 / (size_t)(now - start)));
+            if (frames)
+                link_send(a->link, M_ENCODE, encode / frames, NULL, 0, NULL, 0);
             adapt(codec, blocked, now - start, best, &bitrate);
             start = now;
-            blocked = frames = 0;
+            blocked = encode = frames = 0;
             bytes = 0;
         }
     }
@@ -225,6 +241,7 @@ static void stream(struct link *l, struct serve *s)
     pthread_t thread;
     bool ok = true;
 
+    hurry();
     if (pthread_create(&thread, NULL, answer_pings, &a) != 0)
         return;
     while (ok && !atomic_load(&a.dead) && !atomic_load(&s->stop)) {
@@ -243,6 +260,7 @@ static void stream(struct link *l, struct serve *s)
         (*env)->DeleteLocalRef(env, array);
         if (share.max_fps && now[3] > share.max_fps)
             now[3] = share.max_fps;
+        video_fit(&now[0], &now[1], l->screen, share.lines);
         codec = open_encoder(&now[0], &now[1], now[3], &bitrate, &input);
         if (!codec) {
             LOG("nenhum codificador H.264 aceitou a tela");
@@ -281,7 +299,7 @@ static void *share_main(void *arg)
 }
 
 JNIEXPORT void JNICALL Java_dev_silvadev13_sharescreen_ShareService_start(JNIEnv *env, jobject self, jint fps,
-                                                                          jstring name)
+                                                                          jint lines, jstring name)
 {
     const char *text = (*env)->GetStringUTFChars(env, name, NULL);
 
@@ -291,6 +309,7 @@ JNIEXPORT void JNICALL Java_dev_silvadev13_sharescreen_ShareService_start(JNIEnv
     share.serve.stream = stream;
     atomic_store(&share.serve.fd, -1);
     share.max_fps = fps;
+    share.lines = lines;
     share.service = (*env)->NewGlobalRef(env, self);
     share.started = pthread_create(&share.thread, NULL, share_main, NULL) == 0;
 }
@@ -343,11 +362,10 @@ static atomic_bool playing;
 
 static void show_stats(JNIEnv *env, jmethodID on_stats, int frames, int64_t elapsed, double latency)
 {
-    char text[96];
+    char text[160];
     jstring s;
 
-    snprintf(text, sizeof text, "%.0f ms  ·  %.0f fps  ·  %.1f Mb/s", latency, frames * 1e6 / (double)elapsed,
-             (double)atomic_exchange(&play.receive.bytes, 0) * 8 / (double)elapsed);
+    receive_stats(&play.receive, text, sizeof text, frames, elapsed, latency);
     s = (*env)->NewStringUTF(env, text);
     (*env)->CallVoidMethod(env, play.activity, on_stats, s);
     (*env)->DeleteLocalRef(env, s);
@@ -364,6 +382,7 @@ static void *show_frames(void *arg)
 
     (void)arg;
     (*vm)->AttachCurrentThread(vm, &env, NULL);
+    hurry();
     on_stats = method(env, play.activity, "onStats", "(Ljava/lang/String;)V");
     while (!atomic_load(&play.output_stop)) {
         AMediaCodecBufferInfo info;
@@ -406,7 +425,7 @@ static void close_decoder(void)
     play.decoding = false;
 }
 
-static bool open_decoder(int w, int h, bool tuned)
+static bool open_decoder(int w, int h, int level)
 {
     AMediaFormat *f = AMediaFormat_new();
     media_status_t r = AMEDIA_ERROR_UNKNOWN;
@@ -414,11 +433,15 @@ static bool open_decoder(int w, int h, bool tuned)
     AMediaFormat_setString(f, "mime", "video/avc");
     AMediaFormat_setInt32(f, "width", w);
     AMediaFormat_setInt32(f, "height", h);
-    if (tuned) {
+    if (level == FASTEST)
+        AMediaFormat_setInt32(f, "operating-rate", 240);
+    if (level >= TUNED) { /* o que um fabricante não conhece, ele ignora */
         AMediaFormat_setInt32(f, "priority", 0);
         AMediaFormat_setInt32(f, "low-latency", 1); /* Android 11 */
         AMediaFormat_setInt32(f, "vendor.qti-ext-dec-low-latency.enable", 1);
         AMediaFormat_setInt32(f, "vendor.rtc-ext-dec-low-latency.enable", 1); /* Exynos */
+        AMediaFormat_setInt32(f, "vdec-lowlatency", 1); /* MediaTek, o da maioria das Fire TV */
+        AMediaFormat_setInt32(f, "vendor.low-latency.enable", 1); /* Amlogic */
     }
     play.codec = AMediaCodec_createDecoderByType("video/avc");
     if (play.codec)
@@ -455,8 +478,9 @@ static bool on_config(struct receive *r, int w, int h, const uint8_t *data, size
 {
     (void)r;
     close_decoder();
-    if (!open_decoder(w, h, true) && !open_decoder(w, h, false))
-        return false;
+    for (int level = LEVELS - 1; !play.codec; --level)
+        if (level < 0 || (!open_decoder(w, h, level) && level == 0))
+            return false;
     atomic_store(&play.output_stop, false);
     play.decoding = pthread_create(&play.output, NULL, show_frames, NULL) == 0;
     (*play.env)->CallVoidMethod(play.env, play.activity, method(play.env, play.activity, "onSize", "(II)V"), w, h);
@@ -496,11 +520,13 @@ static void copy_string(JNIEnv *env, jstring from, char *to, size_t size)
 
 JNIEXPORT void JNICALL Java_dev_silvadev13_sharescreen_PlayerActivity_start(JNIEnv *env, jobject self,
                                                                             jobject surface, jstring target,
-                                                                            jstring code)
+                                                                            jstring code, jint width, jint height)
 {
     memset(&play, 0, sizeof play);
     copy_string(env, target, play.target, sizeof play.target);
     copy_string(env, code, play.code, sizeof play.code);
+    play.receive.screen[0] = (uint16_t)width;
+    play.receive.screen[1] = (uint16_t)height;
     play.receive.config = on_config;
     play.receive.frame = on_frame;
     atomic_store(&play.receive.fd, -1);
@@ -534,7 +560,45 @@ bool platform_is_playing(void)
     return atomic_load(&playing);
 }
 
-/* ---- da interface para a MainActivity ---- */
+/* ---- a interface da TV, em Java ---- */
+
+static struct discover tv;
+
+JNIEXPORT void JNICALL Java_dev_silvadev13_sharescreen_TvActivity_search(JNIEnv *env, jclass c, jboolean on)
+{
+    (void)env;
+    (void)c;
+    if (on)
+        discover_start(&tv);
+    else
+        discover_stop(&tv);
+}
+
+/* nome e endereço de cada um, alternados */
+JNIEXPORT jobjectArray JNICALL Java_dev_silvadev13_sharescreen_TvActivity_found(JNIEnv *env, jclass c)
+{
+    struct found all[MAX_FOUND];
+    bool ignored;
+    int n = discover_copy(&tv, all, &ignored);
+    jobjectArray list = (*env)->NewObjectArray(env, n * 2, (*env)->FindClass(env, "java/lang/String"), NULL);
+
+    (void)c;
+    for (int i = 0; i < n; ++i) {
+        (*env)->SetObjectArrayElement(env, list, i * 2, (*env)->NewStringUTF(env, all[i].name));
+        (*env)->SetObjectArrayElement(env, list, i * 2 + 1, (*env)->NewStringUTF(env, all[i].target));
+    }
+    return list;
+}
+
+JNIEXPORT jstring JNICALL Java_dev_silvadev13_sharescreen_TvActivity_result(JNIEnv *env, jclass c)
+{
+    const char *text = result_text(platform_play_result());
+
+    (void)c;
+    return text ? (*env)->NewStringUTF(env, text) : NULL;
+}
+
+/* ---- da interface para a AppActivity ---- */
 
 /* vulkui_main() já roda ligada à JVM */
 static JNIEnv *ui_env(void)
@@ -550,11 +614,11 @@ static jobject activity(VulkUIApp *app)
     return ((ANativeActivity *)vulkui_native_handle(app))->clazz;
 }
 
-void platform_share(VulkUIApp *app, int fps)
+void platform_share(VulkUIApp *app, int fps, int lines)
 {
     JNIEnv *env = ui_env();
 
-    (*env)->CallVoidMethod(env, activity(app), method(env, activity(app), "share", "(I)V"), fps);
+    (*env)->CallVoidMethod(env, activity(app), method(env, activity(app), "share", "(II)V"), fps, lines);
     failed(env);
 }
 

@@ -32,7 +32,7 @@ public class ShareService extends Service {
     private WifiManager.WifiLock wifi;
     private WifiManager.MulticastLock multicast;
 
-    private native void start(int fps, String name);
+    private native void start(int fps, int lines, String name);
     private static native void stop();
     private static native void rotated();
 
@@ -60,10 +60,10 @@ public class ShareService extends Service {
             }
         }, new Handler(Looper.getMainLooper()));
 
-        wifi = MainActivity.keepWifiAwake(this, WifiManager.WIFI_MODE_FULL_HIGH_PERF);
+        wifi = AppActivity.keepWifiAwake(this, WifiManager.WIFI_MODE_FULL_HIGH_PERF);
         multicast = getApplicationContext().getSystemService(WifiManager.class).createMulticastLock("sharescreen");
         multicast.acquire(); // para ouvir quem procura na rede
-        start(intent.getIntExtra("fps", 0), Build.MODEL);
+        start(intent.getIntExtra("fps", 0), intent.getIntExtra("lines", 0), Build.MODEL);
         return START_NOT_STICKY;
     }
 
@@ -73,7 +73,7 @@ public class ShareService extends Service {
         PendingIntent stop = PendingIntent.getService(this, 0,
                 new Intent(this, ShareService.class).setAction(STOP), PendingIntent.FLAG_IMMUTABLE);
         PendingIntent open = PendingIntent.getActivity(this, 0,
-                new Intent(this, MainActivity.class).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                new Intent(this, AppActivity.class).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, "share")
                 // o vapk não compila a classe R

@@ -7,6 +7,7 @@ import android.graphics.Color;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.util.DisplayMetrics;
 import android.view.Display;
 import android.view.Gravity;
 import android.view.SurfaceHolder;
@@ -23,7 +24,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
     private WifiManager.WifiLock wifi;
     private int width, height;
 
-    private native void start(android.view.Surface surface, String target, String code);
+    private native void start(android.view.Surface surface, String target, String code, int width, int height);
     private static native void stop();
 
     @Override
@@ -63,8 +64,11 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         root.setOnClickListener(v ->
                 stats.setVisibility(stats.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
         root.setContentDescription("Mostrar ou esconder o atraso");
+        root.setFocusable(true); // o OK do controle da TV
+        root.setDefaultFocusHighlightEnabled(false);
         setContentView(root);
-        wifi = MainActivity.keepWifiAwake(this, Build.VERSION.SDK_INT >= 29
+        root.requestFocus();
+        wifi = AppActivity.keepWifiAwake(this, Build.VERSION.SDK_INT >= 29
                 ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY : WifiManager.WIFI_MODE_FULL_HIGH_PERF);
     }
 
@@ -73,7 +77,7 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         Display.Mode now = d.getMode(), best = now;
         for (Display.Mode m : d.getSupportedModes())
             if (m.getPhysicalWidth() == now.getPhysicalWidth() && m.getPhysicalHeight() == now.getPhysicalHeight()
-                    && m.getRefreshRate() > best.getRefreshRate())
+                    && m.getRefreshRate() > best.getRefreshRate() + 1) // de 59,94 para 60 a TV só piscaria
                 best = m;
         return best.getModeId();
     }
@@ -90,7 +94,12 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
 
     @Override
     public void surfaceCreated(SurfaceHolder h) {
-        start(h.getSurface(), getIntent().getStringExtra("target"), getIntent().getStringExtra("code"));
+        DisplayMetrics m = new DisplayMetrics();
+        getWindowManager().getDefaultDisplay().getRealMetrics(m);
+        boolean tv = MainActivity.isTv(this); // a única que não gira: ver video_fit()
+        start(h.getSurface(), getIntent().getStringExtra("target"), getIntent().getStringExtra("code"),
+                tv ? m.widthPixels : Math.min(m.widthPixels, m.heightPixels),
+                tv ? m.heightPixels : Math.max(m.widthPixels, m.heightPixels));
     }
 
     @Override
@@ -120,8 +129,9 @@ public class PlayerActivity extends Activity implements SurfaceHolder.Callback {
         runOnUiThread(() -> {
             width = w;
             height = h;
-            setRequestedOrientation(w > h ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                    : ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
+            if (!MainActivity.isTv(this))
+                setRequestedOrientation(w > h ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        : ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
             video.requestLayout();
         });
     }

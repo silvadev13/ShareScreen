@@ -66,7 +66,7 @@ static enum result attend(struct serve *s, int fd, bool local)
     atomic_store(&s->fd, fd);
     if (atomic_load(&s->stop)) /* serve_stop() pode ter passado antes de ver fd */
         shutdown(fd, SHUT_RDWR);
-    r = link_open(&l, fd, code, true);
+    r = link_open(&l, fd, code, true, NULL);
     if (r == R_END) {
         /* O atraso mora nas filas: quando a rede não dá conta, é melhor o codificador
          * esperar do que acumular quadros velhos no sistema. */

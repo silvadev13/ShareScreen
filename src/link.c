@@ -13,6 +13,7 @@
 #include <fcntl.h>
 #include <ifaddrs.h>
 #include <net/if.h>
+#include <sys/resource.h>
 #endif
 
 #ifndef MSG_NOSIGNAL
@@ -35,6 +36,15 @@ int64_t now_us(void)
 void sleep_ms(int ms)
 {
     nanosleep(&(struct timespec){ ms / 1000, ms % 1000 * 1000000L }, NULL);
+}
+
+void hurry(void)
+{
+#ifdef _WIN32
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+#else
+    setpriority(PRIO_PROCESS, 0, -10); /* no Linux vale só para a thread; fora do Android costuma ser negado */
+#endif
 }
 
 bool random_bytes(void *out, size_t size)
@@ -122,7 +132,7 @@ int dial(const char *ip, int port, int timeout_ms)
     struct sockaddr_in to = { .sin_family = AF_INET, .sin_port = htons((uint16_t)port) };
     struct timeval t = { timeout_ms / 1000, timeout_ms % 1000 * 1000 };
     fd_set writable, failed;
-    int fd, error = 0;
+    int fd, error = 0, room = 64 * 1024;
     socklen_t size = sizeof error;
 
     if (inet_pton(AF_INET, ip, &to.sin_addr) != 1)
@@ -130,6 +140,8 @@ int dial(const char *ip, int port, int timeout_ms)
     fd = (int)socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0)
         return -1;
+    /* quem não dá conta de mostrar tem de frear quem envia, e não guardar segundos de vídeo */
+    setsockopt(fd, SOL_SOCKET, SO_RCVBUF, (const void *)&room, sizeof room);
     set_blocking(fd, false);
     FD_ZERO(&writable);
     FD_ZERO(&failed); /* o Windows avisa por aqui */
@@ -293,7 +305,7 @@ static bool derive(struct link *l, const uint8_t secret[32], const uint8_t clien
 
 static enum result handshake(struct link *l, const char *code, bool server)
 {
-    uint8_t secret[32], mine[32], peer[32];
+    uint8_t secret[32], mine[32], peer[32], screen[4];
     struct message m;
     bool ok;
 
@@ -306,23 +318,32 @@ static enum result handshake(struct link *l, const char *code, bool server)
     if (!ok)
         return R_LOST;
     /* quem recebe prova primeiro que sabe o código */
-    if (!server && !link_send(l, M_HELLO, 0, NULL, 0, NULL, 0))
+    put(screen, l->screen[0], 2);
+    put(screen + 2, l->screen[1], 2);
+    if (!server && !link_send(l, M_HELLO, 0, screen, sizeof screen, NULL, 0))
         return R_LOST;
     if (!link_recv(l, &m) || m.type != M_HELLO)
         return R_CODE;
+    if (server && m.size == sizeof screen) { /* a versão 1.0 não diz */
+        l->screen[0] = (uint16_t)get(m.data, 2);
+        l->screen[1] = (uint16_t)get(m.data + 2, 2);
+    }
     return server && !link_send(l, M_HELLO, 0, NULL, 0, NULL, 0) ? R_LOST : R_END;
 }
 
-enum result link_open(struct link *l, int fd, const char *code, bool server)
+enum result link_open(struct link *l, int fd, const char *code, bool server, const uint16_t screen[2])
 {
-    int one = 1;
+    int one = 1, urgent = 0xB8; /* no Wi-Fi, a fila de vídeo em vez da comum */
     enum result r;
 
     memset(l, 0, sizeof *l);
     l->fd = fd;
+    if (screen)
+        memcpy(l->screen, screen, sizeof l->screen);
     pthread_mutex_init(&l->lock, NULL);
     /* num soquete local, isto só falha */
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, (const void *)&one, sizeof one);
+    setsockopt(fd, IPPROTO_IP, IP_TOS, (const void *)&urgent, sizeof urgent);
     set_timeouts(fd, 5000);
     r = handshake(l, code, server);
     if (r != R_END)

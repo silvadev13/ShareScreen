@@ -20,6 +20,7 @@ static void stream(struct link *l, struct serve *s)
     struct message m;
 
     (void)s;
+    assert(l->screen[0] == 1920 && l->screen[1] == 1080);
     assert(link_send(l, M_CONFIG, 0, config, 4, config + 4, 3));
     for (int i = 0; i < FRAMES; ++i) {
         memset(big, i, sizeof big);
@@ -54,7 +55,7 @@ static void *serve_thread(void *arg)
 
 int main(void)
 {
-    struct receive r = { .config = on_config, .frame = on_frame };
+    struct receive r = { .screen = { 1920, 1080 }, .config = on_config, .frame = on_frame };
     char right[8], wrong[8];
     pthread_t thread;
 

@@ -256,11 +256,10 @@ static void on_refresh(GLFWwindow *w)
 
 static void show_title(int frames, int64_t elapsed, double latency)
 {
-    char title[160];
+    char text[160], title[200];
 
-    snprintf(title, sizeof title, "ShareScreen · %.0f ms · %.0f fps · %.1f Mb/s · F11: tela cheia", latency,
-             frames * 1e6 / (double)elapsed,
-             (double)atomic_exchange(&player.receive.bytes, 0) * 8 / (double)elapsed);
+    receive_stats(&player.receive, text, sizeof text, frames, elapsed, latency);
+    snprintf(title, sizeof title, "ShareScreen · %s · F11: tela cheia", text);
     glfwSetWindowTitle(player.window, title);
     if (getenv("SHARESCREEN_LOG"))
         fprintf(stderr, "%s\n", title);
@@ -306,6 +305,7 @@ static void show_loop(void)
 
 static int player_main(void)
 {
+    const GLFWvidmode *mode;
     pthread_t thread;
     int result;
 
@@ -319,6 +319,11 @@ static int player_main(void)
     player.latest = av_frame_alloc();
     if (!player.packet || !player.decoded || !player.latest || !glfwInit())
         return R_DECODER;
+    mode = glfwGetVideoMode(glfwGetPrimaryMonitor());
+    if (mode) { /* mais que isto só daria trabalho a todos */
+        player.receive.screen[0] = (uint16_t)mode->width;
+        player.receive.screen[1] = (uint16_t)mode->height;
+    }
     glfwWindowHintString(GLFW_WAYLAND_APP_ID, "sharescreen");
     player.window = glfwCreateWindow(480, 270, "ShareScreen · conectando…", NULL, NULL);
     if (!player.window)

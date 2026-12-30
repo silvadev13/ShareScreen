@@ -1,0 +1,9 @@
+<!-- 16:9, o que a tela inicial das TVs mostra -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp" android:height="180dp" android:viewportWidth="96" android:viewportHeight="54">
+    <path android:fillColor="@color/launcher" android:pathData="M0,0h96v54h-96z" />
+    <group android:translateX="35.5" android:translateY="15">
+        <path android:fillColor="#FFFFFF" android:pathData="M7,2h7a2,2 0 0 1 2,2v3h-2V5H7v14h7v-2h2v3a2,2 0 0 1 -2,2H7a2,2 0 0 1 -2,-2V4a2,2 0 0 1 2,-2z" />
+        <path android:fillColor="#D0BCFF" android:pathData="M17,8l4,4l-4,4v-3h-6v-2h6z" />
+    </group>
+</vector>

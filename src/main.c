@@ -11,6 +11,7 @@
 #include "adb.h"
 #include "discover.h"
 #include "platform.h"
+#include "receive.h"
 
 enum {
     ID_NAVIGATION = 1,
@@ -18,6 +19,7 @@ enum {
     ID_LIST,
     ID_HERO,
     ID_FPS,
+    ID_LINES,
     ID_MAIN_BUTTON,
     ID_SEARCHING,
     ID_WAITING,
@@ -41,6 +43,7 @@ typedef struct State {
     struct discover discover;
     int page;
     int fps; /* índice em rates */
+    int lines; /* índice em sizes */
     char address[64];
     char code[8];
     bool asking;
@@ -111,6 +114,8 @@ static bool wide_button(VulkUI *ui, VulkUIID id, VulkUIColumn *c, const char *la
 #ifdef __ANDROID__
 static const int rates[] = { 30, 60, 90, 120, 0 };
 static const char *const rate_names[] = { "30", "60", "90", "120", "Livre" };
+static const int sizes[] = { 720, 1080, 0 };
+static const char *const size_names[] = { "720p", "1080p", "Original" };
 
 static void hero(VulkUI *ui, VulkUIColumn *c, const struct sharing *now)
 {
@@ -133,6 +138,11 @@ static void share_idle(State *s, VulkUI *ui, VulkUIColumn *c)
                                   .on = 1u << s->fps,
                                   .connected = true,
                                   .style = M3_TONAL };
+    const M3ButtonGroup resolution = { .labels = size_names,
+                                       .n = 3,
+                                       .on = 1u << s->lines,
+                                       .connected = true,
+                                       .style = M3_TONAL };
     char text[128];
     int hit;
 
@@ -146,6 +156,13 @@ static void share_idle(State *s, VulkUI *ui, VulkUIColumn *c)
     else
         snprintf(text, sizeof text, "Ilimitado: acompanha a taxa máxima desta tela.");
     paragraph(ui, c, VULKUI_BODY_MEDIUM, text);
+
+    title(ui, c, "Resolução");
+    hit = m3_button_group(ui, ID_LINES, vulkui_next(c, m3_button_height(ui, M3_SMALL)), &resolution);
+    if (hit >= 0)
+        s->lines = hit;
+    paragraph(ui, c, VULKUI_BODY_MEDIUM,
+              s->lines == 0 ? "O menor atraso." : "Mais nítido, com mais atraso.");
 }
 
 static void share_live(VulkUI *ui, VulkUIColumn *c, const struct sharing *now)
@@ -213,7 +230,7 @@ static void share_button(State *s, VulkUI *ui, VulkUIRect r, const struct sharin
             platform_stop_sharing(s->app);
     } else if (m3_button(ui, ID_MAIN_BUTTON, r, "Transmitir a tela",
                          &(M3Button){ .size = M3_MEDIUM, .icon = VULKUI_ICON_PLAY_ARROW })) {
-        platform_share(s->app, rates[s->fps]);
+        platform_share(s->app, rates[s->fps], sizes[s->lines]);
     }
 }
 #endif
@@ -440,17 +457,10 @@ static void code_dialog(State *s, VulkUI *ui)
 
 static void check_result(State *s)
 {
-    static const char *const texts[R_COUNT] = {
-        [R_DIAL] = "Não achei esse aparelho. Confira o endereço e se os dois estão na mesma rede.",
-        [R_CODE] = "Código incorreto. Confira o que aparece no outro aparelho.",
-        [R_LOST] = "A transmissão terminou",
-        [R_DECODER] = "Este aparelho não conseguiu mostrar o vídeo",
-        [R_NOT_SHARING] = "Abra o ShareScreen no celular, toque em Transmitir a tela e tente de novo."
-    };
-    int r = platform_play_result();
+    const char *text = result_text(platform_play_result());
 
-    if (r >= 0 && texts[r])
-        say(s, texts[r]);
+    if (text)
+        say(s, text);
 }
 
 static void draw(State *s, VulkUI *ui)

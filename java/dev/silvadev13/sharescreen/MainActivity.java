@@ -1,69 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package dev.silvadev13.sharescreen;
 
-import android.Manifest;
 import android.app.Activity;
-import android.app.NativeActivity;
+import android.app.UiModeManager;
 import android.content.Context;
 import android.content.Intent;
-import android.media.projection.MediaProjectionConfig;
-import android.media.projection.MediaProjectionManager;
-import android.net.wifi.WifiManager;
-import android.os.Build;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.os.Bundle;
 
-/** A interface é toda em C; isto só pede ao Android o que o NDK não alcança. */
-public class MainActivity extends NativeActivity {
-    static {
-        System.loadLibrary("sharescreen");
-    }
-
-    private static final int ASK_SCREEN = 1;
-    private int fps;
-
-    // chamados pelo C, em outra thread
-
-    void share(int fps) {
-        runOnUiThread(() -> {
-            this.fps = fps;
-            if (Build.VERSION.SDK_INT >= 33) // só para a notificação com o botão Parar
-                requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, 0);
-            else
-                askScreen();
-        });
-    }
-
-    void stopSharing() {
-        stopService(new Intent(this, ShareService.class));
-    }
-
-    void play(String target, String code) {
-        startActivity(new Intent(this, PlayerActivity.class).putExtra("target", target).putExtra("code", code));
-    }
-
+/** Escolhe a interface: o VulkUI precisa de Vulkan, que quase nenhuma Fire TV tem, e de toque. */
+public class MainActivity extends Activity {
     @Override
-    public void onRequestPermissionsResult(int request, String[] names, int[] results) {
-        askScreen(); // com ou sem a notificação
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        boolean vulkan = getPackageManager().hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_VERSION);
+        startActivity(new Intent(this, isTv(this) || !vulkan ? TvActivity.class : AppActivity.class));
+        finish();
     }
 
-    private void askScreen() {
-        MediaProjectionManager m = getSystemService(MediaProjectionManager.class);
-        startActivityForResult(Build.VERSION.SDK_INT >= 34
-                ? m.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
-                : m.createScreenCaptureIntent(), ASK_SCREEN);
-    }
-
-    @Override
-    protected void onActivityResult(int request, int result, Intent data) {
-        super.onActivityResult(request, result, data);
-        if (request == ASK_SCREEN && result == Activity.RESULT_OK && data != null)
-            startForegroundService(new Intent(this, ShareService.class).putExtra("data", data).putExtra("fps", fps));
-    }
-
-    /** Sem isto o Wi-Fi cochila entre os quadros e atrasa dezenas de milissegundos. */
-    static WifiManager.WifiLock keepWifiAwake(Context c, int mode) {
-        WifiManager w = c.getApplicationContext().getSystemService(WifiManager.class);
-        WifiManager.WifiLock lock = w.createWifiLock(mode, "sharescreen");
-        lock.acquire();
-        return lock;
+    static boolean isTv(Context c) {
+        return c.getSystemService(UiModeManager.class).getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION;
     }
 }

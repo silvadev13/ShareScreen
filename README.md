@@ -1,96 +1,110 @@
 # ShareScreen
 
-Mostra a tela de um celular Android em outro aparelho, com o menor atraso possível. Quem
-transmite é o celular; quem recebe pode ser outro celular ou um computador com Windows ou
+Shows the screen of an Android phone on another device, with as little delay as possible. The phone
+sends; the receiver can be another phone, a TV (Fire TV, Android TV) or a computer running Windows or
 Linux.
 
-- **Pela rede**: os dois no mesmo Wi-Fi. O aparelho aparece sozinho na lista de quem recebe.
-- **Pelo cabo USB ou pela depuração por Wi-Fi** (computador): com o
-  [adb](https://developer.android.com/tools/releases/platform-tools) instalado, ou na mesma pasta
-  do programa. Não pede código.
-- **30, 60, 90, 120 fps ou livre**, que acompanha a tela. Quando a rede aperta, cai a
-  qualidade da imagem e não os quadros.
-- O atraso medido de verdade aparece sobre a imagem, ou no título da janela.
+- **Over the network**: both on the same Wi-Fi. The phone shows up on the receiver by itself.
+- **Over a USB cable or wireless debugging** (computers): with
+  [adb](https://developer.android.com/tools/releases/platform-tools) installed, or placed next to the
+  program. No code needed.
+- **30, 60, 90, 120 fps or unlimited**, which follows the screen. When the network struggles, image
+  quality drops, not the frame rate.
+- The delay really measured is shown over the image, or in the window title.
 
-## Usar
+The app itself is in Portuguese.
 
-1. No celular que vai mostrar a tela: **Transmitir**, escolha os quadros por segundo e toque em
-   **Transmitir a tela**. Aparece um código de 6 números.
-2. No outro aparelho: **Receber**, toque no celular da lista e digite o código.
+## Usage
 
-Se ele não aparecer na lista (há roteadores que isolam os aparelhos), digite o endereço IP que o
-celular mostra.
+1. On the phone whose screen you want to show: **Transmitir** (send), pick the frame rate and the
+   resolution, and tap **Transmitir a tela**. A 6-digit code appears.
+2. On the other device: **Receber** (receive), tap the phone in the list and type the code. TVs open
+   straight on this list and work with the remote control.
 
-**Cabo USB com um computador:** ligue a depuração USB nas opções do desenvolvedor, conecte o cabo e
-autorize o computador na tela do celular.
+If the phone is not in the list (some routers isolate devices), type the IP address it shows.
 
-**Depuração por Wi-Fi com um computador:** nas opções do desenvolvedor, abra *Depuração por Wi-Fi* e
-*Parear o dispositivo com um código*. Digite no ShareScreen o endereço e o código dessa tela. Depois
-de pareado, conecte com o endereço da tela anterior: a porta é outra.
+**USB cable to a computer:** turn on USB debugging in the developer options, plug the cable in and
+authorize the computer on the phone's screen.
 
-**Cabo USB entre dois celulares:** ligue a *ancoragem USB* em um deles. O cabo vira uma rede, e o
-resto é igual ao Wi-Fi.
+**Wireless debugging with a computer:** in the developer options, open *Wireless debugging* and *Pair
+device with pairing code*. Type the address and code from that screen into ShareScreen. Once paired,
+connect with the address from the previous screen: the port is a different one.
 
-Na janela do computador, F11 põe em tela cheia e Esc fecha.
+**USB cable between two phones:** turn on *USB tethering* on one of them. The cable becomes a network,
+and the rest works as on Wi-Fi.
 
-## O atraso
+In the computer's window, F11 toggles full screen and Esc closes it.
 
-O caminho é: captura, codificador H.264 do aparelho, rede, decodificador e tela. Cada fila no
-meio dele foi tirada ou limitada:
+## Delay
 
-- um quadro novo toma o lugar do que ainda não foi mostrado, em vez de esperar atrás dele;
-- o codificador espera a rede, em vez de acumular quadros velhos no sistema;
-- sem quadros B, com os modos de baixa latência dos codecs e do Wi-Fi;
-- no computador, a imagem não espera o vsync.
+The path is: capture, the phone's H.264 encoder, network, decoder and screen. Every queue along it was
+removed or limited:
 
-O número mostrado vai do momento em que o quadro saiu da tela de lá até ser entregue à tela
-daqui. Não inclui o tempo do painel acender. Um codificador de celular sozinho costuma levar vários
-milissegundos, então 0 ms não é possível. Para chegar o mais perto: cabo USB, ou Wi-Fi de 5 ou
-6 GHz com o computador ligado ao roteador por cabo.
+- a new frame replaces the one not shown yet, instead of waiting behind it;
+- the encoder waits for the network, instead of piling up old frames in the system;
+- no B-frames, and the stream says so, so decoders do not hold frames back to reorder them;
+- codecs and Wi-Fi run in their low-latency modes, and video goes in the Wi-Fi priority queue;
+- the image is never encoded larger than the receiver can show it;
+- on computers, the image does not wait for vsync.
 
-## Segurança
+The receiver breaks the delay down, for example `38 ms · 60 fps · 8.0 Mb/s · codificar 18 + rede 6 +
+mostrar 14`:
 
-Pela rede, a imagem vai cifrada (X25519, Argon2 e XChaCha20-Poly1305, do
-[Monocypher](https://monocypher.org)), e só abre com o código, que é novo a cada transmissão e
-muda depois de 5 erros. Pelo adb quem protege é o próprio adb.
+| Part | What it is | If it is the largest |
+| --- | --- | --- |
+| `codificar` (encode) | capture and encoding on the phone | use 720p, or a lower frame rate |
+| `rede` (network) | the trip to the receiver | use a cable or 5/6 GHz Wi-Fi, with the receiver wired to the router |
+| `mostrar` (show) | decoding, until the frame is handed to the screen | use 720p; on a TV, turn on game mode |
 
-## Compilar
+It does not include the time the panel takes to light up. A phone's encoder alone usually takes several
+milliseconds, so 0 ms is not possible.
+
+## Security
+
+On the network the image is encrypted (X25519, Argon2 and XChaCha20-Poly1305, from
+[Monocypher](https://monocypher.org)) and only opens with the code, which is new for every session and
+changes after 5 wrong attempts. Over adb, adb itself does the protecting.
+
+## Building
 
 ```bash
 ./build.sh
 ```
 
-No Termux gera `dist/ShareScreen.apk`. Num Linux x86-64 gera também o executável do Linux e o do
-Windows; para um só, `./build.sh apk`, `linux` ou `windows`. O que falta (SDK, NDK, VApk, FFmpeg) é
-baixado para `~/.cache/sharescreen`: cerca de 1 GB na primeira vez. O Termux precisa ser de 64 bits.
+On Termux it produces `dist/ShareScreen.apk`. On x86-64 Linux it also produces the Linux and Windows
+executables; for just one, `./build.sh apk`, `linux` or `windows`. Whatever is missing (SDK, NDK, VApk,
+FFmpeg) is downloaded to `~/.cache/sharescreen`: about 1 GB the first time. Termux must be 64-bit.
 
-O `.apk` é montado pelo [VApk](https://github.com/trindadedev13/vapk) e tem arm64-v8a, armeabi-v7a,
-x86_64 e x86. A primeira compilação cria `sharescreen.keystore`: guarde esse arquivo, porque o
-Android só atualiza um app assinado com a mesma chave.
+The `.apk` is put together by [VApk](https://github.com/trindadedev13/vapk) and contains arm64-v8a,
+armeabi-v7a, x86_64 and x86. The first build creates `sharescreen.keystore`: keep that file, because
+Android only updates an app signed with the same key.
 
 | | |
 | --- | --- |
-| Android | 8 ou mais novo, com Vulkan |
-| Windows | 10 ou mais novo, 64 bits, com Vulkan e OpenGL 2.1 |
-| Linux | x86-64, glibc 2.38 (Ubuntu 24.04), X11 ou Wayland, com Vulkan e OpenGL 2.1 |
+| Android | 8 or newer. Sending needs Vulkan; without it the app only receives |
+| Fire TV | Fire OS 7 or newer, receiving only |
+| Windows | 10 or newer, 64-bit, with Vulkan and OpenGL 2.1 |
+| Linux | x86-64, glibc 2.38 (Ubuntu 24.04), X11 or Wayland, with Vulkan and OpenGL 2.1 |
 
-## Código
+## Code
 
-| Onde | O que tem |
+| Where | What |
 | --- | --- |
-| `src/main.c` | a interface, com o [VulkUI](https://github.com/trindadedev13/VulkUI) |
-| `src/link.c` | soquetes, aperto de mão e mensagens cifradas |
-| `src/serve.c`, `src/receive.c` | os dois lados da conexão |
-| `src/discover.c`, `src/adb.c` | acham os aparelhos |
-| `src/android.c`, `java/` | captura, codificação e decodificação no Android |
-| `src/desktop.c` | decodificação e janela da imagem no computador |
+| `src/main.c` | the interface, with [VulkUI](https://github.com/trindadedev13/VulkUI) |
+| `java/.../TvActivity.java` | the interface for TVs, which mostly lack Vulkan |
+| `src/link.c` | sockets, handshake and encrypted messages |
+| `src/serve.c`, `src/receive.c` | the two sides of the connection |
+| `src/video.c` | frame size and H.264 header |
+| `src/discover.c`, `src/adb.c` | find the devices |
+| `src/android.c`, `java/` | capture, encoding and decoding on Android |
+| `src/desktop.c` | decoding and the image window on computers |
 
-## Limites
+## Limits
 
-Só vídeo, sem som. Um receptor por vez. Computadores só recebem. Telas protegidas pelo Android (bancos,
-filmes) aparecem pretas.
+Video only, no sound. One receiver at a time. Computers and TVs only receive. Screens protected by
+Android (banking apps, movies) show up black.
 
-## Licença
+## License
 
-[GPLv3](LICENSE), a do VulkUI. Os executáveis de computador incluem o decodificador de H.264 do
-FFmpeg (LGPL 2.1).
+[GPLv3](LICENSE), the same as VulkUI. The computer executables include FFmpeg's H.264 decoder (LGPL
+2.1).
